@@ -46,15 +46,12 @@ class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var prefs: Ellv1Prefs
 
-    // 1. Panel Utama (WebView Sensi + Drag Config)
     private lateinit var panelWebView: WebView
     private lateinit var panelParams: WindowManager.LayoutParams
 
-    // 2. Garis Lurus Kecil Vertikal (Minimize Handle ala Zayon)
     private lateinit var minimizePill: View
     private lateinit var pillParams: WindowManager.LayoutParams
 
-    // 3. Tombol Drag Terpisah di Layar Gameplay (Anti-Freeze, posisi independen)
     private lateinit var floatingDragBtn: TextView
     private lateinit var dragBtnParams: WindowManager.LayoutParams
     private var dragBtnVisible = false
@@ -286,13 +283,8 @@ class OverlayService : Service() {
         dragBtnParams.width = sizePx
         dragBtnParams.height = sizePx
         floatingDragBtn.alpha = prefs.dragOpacity
-        floatingDragBtn.text = if (prefs.dragLocked) {
-            "DRAG
-${prefs.dragPower}%"
-        } else {
-            "MOVE
-${prefs.dragPower}%"
-        }
+        val modeLabel = if (prefs.dragLocked) "DRAG" else "MOVE"
+        floatingDragBtn.text = "$modeLabel\n${prefs.dragPower}%"
         floatingDragBtn.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor(if (prefs.dragLocked) "#660284C7" else "#66334155"))
