@@ -1,0 +1,59 @@
+name: Build ellv1 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Map flat files if present
+        run: |
+          python3 - << 'PY'
+          import os, shutil
+
+          mapping = {
+              "app-build.gradle.kts": "app/build.gradle.kts",
+              "AndroidManifest.xml": "app/src/main/AndroidManifest.xml",
+              "strings.xml": "app/src/main/res/values/strings.xml",
+              "Ellv1Prefs.kt": "app/src/main/java/com/ellv1/overlay/Ellv1Prefs.kt",
+              "OverlayWatchdogReceiver.kt": "app/src/main/java/com/ellv1/overlay/OverlayWatchdogReceiver.kt",
+              "MainActivity.kt": "app/src/main/java/com/ellv1/overlay/MainActivity.kt",
+              "OverlayService.kt": "app/src/main/java/com/ellv1/overlay/OverlayService.kt",
+              "mobileController.html": "app/src/main/assets/mobileController.html",
+              "index.js": "app/src/main/assets/index.js",
+          }
+
+          for src, dst in mapping.items():
+              if os.path.exists(src) and os.path.abspath(src) != os.path.abspath(dst):
+                  os.makedirs(os.path.dirname(dst), exist_ok=True)
+                  shutil.copyfile(src, dst)
+                  print(f"Mapped {src} -> {dst}")
+          PY
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Debug APK
+        run: |
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload ellv1 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ellv1-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
