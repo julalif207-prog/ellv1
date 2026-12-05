@@ -29,14 +29,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvServiceBadge: TextView
     private lateinit var tvAutoRunBadge: TextView
 
-    private val SHIZUKU_REQ_CODE = 1001
-    private val NOTIF_REQ_CODE = 1002
+    private val shizukuReqCode = 1001
+    private val notifReqCode = 1002
+    private var shizukuListenersRegistered = false
 
-    private val binderListener = Shizuku.OnBinderReceivedListener { runOnUiThread { refreshStatus() } }
-    private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { refreshStatus() } }
+    private val binderListener = Shizuku.OnBinderReceivedListener {
+        runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        runOnUiThread { if (!isFinishing && !isDestroyed) refreshStatus() }
+    }
+
     private val permListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-        if (requestCode == SHIZUKU_REQ_CODE) {
+        if (requestCode == shizukuReqCode) {
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 refreshStatus()
                 val ok = grantResult == PackageManager.PERMISSION_GRANTED
                 Toast.makeText(
@@ -52,10 +60,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         prefs = Ellv1Prefs(this)
 
-        Shizuku.addBinderReceivedListenerSticky(binderListener)
-        Shizuku.addBinderDeadListener(binderDeadListener)
-        Shizuku.addRequestPermissionResultListener(permListener)
-
+        registerShizukuListenersSafe()
         requestNotificationPermissionIfNeeded()
 
         val scroll = ScrollView(this).apply {
@@ -105,15 +110,19 @@ class MainActivity : AppCompatActivity() {
         tvAutoRunBadge = createStatusRow(card, "Auto Run Ulang (Anti Booster Kill)")
 
         val btnOverlay = createActionButton("1. Aktifkan Tampil di Atas Aplikasi Lain", "#1E293B", "#38BDF8") {
-            if (!Settings.canDrawOverlays(this)) {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
+            try {
+                if (!Settings.canDrawOverlays(this)) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
                     )
-                )
-            } else {
-                Toast.makeText(this, "Izin overlay sudah aktif", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Izin overlay sudah aktif", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Gagal buka pengaturan overlay: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -122,17 +131,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnStart = createActionButton("3. Nyalakan Panel ellv1", "#0284C7", "#38BDF8") {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Nyalakan izin tampil di atas aplikasi lain terlebih dahulu", Toast.LENGTH_SHORT).show()
-                return@createActionButton
+            try {
+                if (!Settings.canDrawOverlays(this)) {
+                    Toast.makeText(this, "Nyalakan izin tampil di atas aplikasi lain terlebih dahulu", Toast.LENGTH_SHORT).show()
+                    return@createActionButton
+                }
+                prefs.manualStop = false
+                prefs.autoRunEnabled = true
+                val intent = Intent(this, OverlayService::class.java)
+                ContextCompat.startForegroundService(this, intent)
+                OverlayService.isRunning = true
+                refreshStatus()
+                Toast.makeText(this, "Panel ellv1 aktif & auto-run menyala", Toast.LENGTH_SHORT).show()
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Gagal menyalakan panel: ${e.message}", Toast.LENGTH_SHORT).show()
             }
-            prefs.manualStop = false
-            prefs.autoRunEnabled = true
-            val intent = Intent(this, OverlayService::class.java)
-            ContextCompat.startForegroundService(this, intent)
-            OverlayService.isRunning = true
-            refreshStatus()
-            Toast.makeText(this, "Panel ellv1 aktif & auto-run menyala", Toast.LENGTH_SHORT).show()
         }
 
         val btnAutoRun = createActionButton("Toggle Auto Run Ulang", "#172554", "#60A5FA") {
@@ -147,11 +160,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnStop = createActionButton("Matikan Panel", "#1F1318", "#F43F5E") {
-            prefs.manualStop = true
-            stopService(Intent(this, OverlayService::class.java))
-            OverlayService.isRunning = false
-            refreshStatus()
-            Toast.makeText(this, "Panel ellv1 dimatikan", Toast.LENGTH_SHORT).show()
+            try {
+                prefs.manualStop = true
+                stopService(Intent(this, OverlayService::class.java))
+                OverlayService.isRunning = false
+                refreshStatus()
+                Toast.makeText(this, "Panel ellv1 dimatikan", Toast.LENGTH_SHORT).show()
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Gagal mematikan panel: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
         }
 
         root.addView(title)
@@ -166,6 +183,18 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(root)
         setContentView(scroll)
         refreshStatus()
+    }
+
+    private fun registerShizukuListenersSafe() {
+        if (shizukuListenersRegistered) return
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+            Shizuku.addRequestPermissionResultListener(permListener)
+            shizukuListenersRegistered = true
+        } catch (_: Throwable) {
+            shizukuListenersRegistered = false
+        }
     }
 
     private fun createStatusRow(parent: LinearLayout, label: String): TextView {
@@ -213,16 +242,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    NOTIF_REQ_CODE
-                )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        notifReqCode
+                    )
+                }
             }
+        } catch (_: Throwable) {
         }
     }
 
@@ -235,7 +267,7 @@ class MainActivity : AppCompatActivity() {
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "Shizuku sudah terhubung", Toast.LENGTH_SHORT).show()
             } else {
-                Shizuku.requestPermission(SHIZUKU_REQ_CODE)
+                Shizuku.requestPermission(shizukuReqCode)
             }
         } catch (e: Throwable) {
             Toast.makeText(this, "Gagal cek Shizuku: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -243,7 +275,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatus() {
-        val overlayOk = Settings.canDrawOverlays(this)
+        val overlayOk = try {
+            Settings.canDrawOverlays(this)
+        } catch (_: Throwable) {
+            false
+        }
         val shizukuRunning = try {
             Shizuku.pingBinder()
         } catch (_: Throwable) {
@@ -274,13 +310,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        registerShizukuListenersSafe()
         refreshStatus()
     }
 
     override fun onDestroy() {
-        Shizuku.removeBinderReceivedListener(binderListener)
-        Shizuku.removeBinderDeadListener(binderDeadListener)
-        Shizuku.removeRequestPermissionResultListener(permListener)
+        if (shizukuListenersRegistered) {
+            try {
+                Shizuku.removeBinderReceivedListener(binderListener)
+                Shizuku.removeBinderDeadListener(binderDeadListener)
+                Shizuku.removeRequestPermissionResultListener(permListener)
+            } catch (_: Throwable) {
+            }
+        }
         super.onDestroy()
     }
 
